@@ -22,10 +22,27 @@ static uint32_t cp0_config_be(void)
     return (cfg >> 15) & 1u;
 }
 
+static uint32_t cp0_status_re(void)
+{
+    uint32_t sr;
+
+    __asm__ volatile("mfc0 %0, $12" : "=r"(sr));
+    return (sr >> CP0_STATUS_RE_BIT) & 1u;
+}
+
 static void draw_line(surface_t *disp, int x, int *y, const char *buf)
 {
     graphics_draw_text(disp, x, *y, buf);
     *y += LINE_H;
+}
+
+static void draw_reg64(surface_t *disp, int x, int *y, const char *label, uint64_t v)
+{
+    char buf[80];
+
+    snprintf(buf, sizeof(buf), "%s %08X %08X",
+        label, (unsigned)(v >> 32), (unsigned)v);
+    draw_line(disp, x, y, buf);
 }
 
 static void draw_results(const be_ldl_ldr_result_t *res,
@@ -45,7 +62,7 @@ static void draw_results(const be_ldl_ldr_result_t *res,
     graphics_draw_box(disp, 0, 0, display_get_width(), display_get_height(), bg);
     graphics_set_color(fg, bg);
 
-    draw_line(disp, x, &y, "Config.BE LDL/LDR test");
+    draw_line(disp, x, &y, "BE/RE LDL/LDR (4 tests)");
     snprintf(buf, sizeof(buf), "cart phys %08X", (unsigned)cart_phys);
     draw_line(disp, x, &y, buf);
     snprintf(buf, sizeof(buf), "cart fn  %08X", (unsigned)(uintptr_t)cart_fn);
@@ -72,19 +89,22 @@ static void draw_results(const be_ldl_ldr_result_t *res,
         (unsigned)((res->cfg_after_set >> 15) & 1u));
     draw_line(disp, x, &y, buf);
 
+    snprintf(buf, sizeof(buf), "Status RE=%u (during RE tests)",
+        (unsigned)((res->status_with_re >> CP0_STATUS_RE_BIT) & 1u));
+    draw_line(disp, x, &y, buf);
+
     if (res->err != 0) {
         snprintf(buf, sizeof(buf), "FAIL err=%u", (unsigned)res->err);
         draw_line(disp, x, &y, buf);
     } else {
-        snprintf(buf, sizeof(buf), "BE=0 reg %08X %08X",
-            (unsigned)(res->reg_be0 >> 32), (unsigned)res->reg_be0);
-        draw_line(disp, x, &y, buf);
-        snprintf(buf, sizeof(buf), "BE=1 reg %08X %08X",
-            (unsigned)(res->reg_be1 >> 32), (unsigned)res->reg_be1);
-        draw_line(disp, x, &y, buf);
+        draw_reg64(disp, x, &y, "BE0 RE0", res->reg_be0);
+        draw_reg64(disp, x, &y, "BE0 RE1", res->reg_be0_re);
+        draw_reg64(disp, x, &y, "BE1 RE0", res->reg_be1);
+        draw_reg64(disp, x, &y, "BE1 RE1", res->reg_be1_re);
     }
 
-    snprintf(buf, sizeof(buf), "cfgBE readback %u", (unsigned)cp0_config_be());
+    snprintf(buf, sizeof(buf), "cfgBE readback %u RE readback %u",
+        (unsigned)cp0_config_be(), (unsigned)cp0_status_re());
     draw_line(disp, x, &y, buf);
 
     display_show(disp);
@@ -92,7 +112,7 @@ static void draw_results(const be_ldl_ldr_result_t *res,
 
 int main(void)
 {
-    be_ldl_ldr_result_t res;
+    static be_ldl_ldr_result_t res __attribute__((aligned(16)));
     be_ldl_ldr_fn fn;
     phys_addr_t cart_phys = BE_CART_PHYS_BASE + BE_CART_ROM_OFFSET;
     int i;
@@ -107,8 +127,8 @@ int main(void)
 
     fn = be_cart_entry();
 
-    /* RDRAM buffer uncached (KSEG1); test code from cart PI (0xB0xxxxxx). */
-    fn(UncachedAddr(test_buf), &res);
+    fn(UncachedAddr(test_buf), UncachedAddr(&res));
+    data_cache_hit_invalidate(&res, BE_LDL_LDR_RESULT_CACHE_BYTES);
 
     rdpq_init();
     display_init(RESOLUTION_320x240, DEPTH_32_BPP, 1, GAMMA_NONE, ANTIALIAS_RESAMPLE);

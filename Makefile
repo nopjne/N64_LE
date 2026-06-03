@@ -39,9 +39,21 @@ little_endian_test.z64: $(BUILD_DIR)/little_endian_test.elf $(BE_CART_BIN)
 		$(N64_ED64ROMCONFIG) $(N64_ED64ROMCONFIGFLAGS) $@; \
 	fi
 
-disasm: $(BUILD_DIR)/be_ldl_ldr.o
-	$(N64_OBJDUMP) -d $(BUILD_DIR)/be_ldl_ldr.o > $(BUILD_DIR)/be_cart_disasm.txt
-	@echo "Disassembly written to $(BUILD_DIR)/be_cart_disasm.txt"
+# n64tool --toc: -s 2M places be_cart.bin at file offset 0x201000 (not 0x200000)
+BE_CART_ENTRY_VA = 0xB0201000
+
+disasm: $(BUILD_DIR)/be_ldl_ldr.o $(BE_CART_BIN)
+	@echo "    [DIS] be_cart -> $(BUILD_DIR)/be_cart_disasm.txt"
+	@echo "# be_cart.bin in ROM (mips64-elf-objdump -j .text.be_cart)" > $(BUILD_DIR)/be_cart_disasm.txt
+	@echo "# Uncached entry VA (VirtualUncachedAddr): $(BE_CART_ENTRY_VA)" >> $(BUILD_DIR)/be_cart_disasm.txt
+	@echo "# LDL/LDR block @ section+0x80 (VA $(BE_CART_ENTRY_VA)+0x80)" >> $(BUILD_DIR)/be_cart_disasm.txt
+	@echo "" >> $(BUILD_DIR)/be_cart_disasm.txt
+	$(N64_OBJDUMP) -h -j .text.be_cart $(BUILD_DIR)/be_ldl_ldr.o >> $(BUILD_DIR)/be_cart_disasm.txt
+	@echo "" >> $(BUILD_DIR)/be_cart_disasm.txt
+	$(N64_OBJDUMP) -d -j .text.be_cart --disassemble-zeroes $(BUILD_DIR)/be_ldl_ldr.o >> $(BUILD_DIR)/be_cart_disasm.txt
+	@echo "" >> $(BUILD_DIR)/be_cart_disasm.txt
+	@echo "# Raw be_cart.bin (hex, same bytes as ROM)" >> $(BUILD_DIR)/be_cart_disasm.txt
+	$(N64_OBJDUMP) -s $(BE_CART_BIN) >> $(BUILD_DIR)/be_cart_disasm.txt 2>/dev/null || xxd $(BE_CART_BIN) >> $(BUILD_DIR)/be_cart_disasm.txt
 .PHONY: disasm
 
 clean:
