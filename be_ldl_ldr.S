@@ -1,4 +1,6 @@
-/* Cart ROM: run via KSEG1 (uncached) alias from C. */
+/* Cart ROM: run via KSEG1 (uncached) alias from C.
+ * Internal calls use bal (PC-relative); jal would jump to low KSEG1.
+ * Nested bal clobbers $ra, so test_* saves the caller link in $t9. */
     .set noreorder
     .set noat
     .set mips3
@@ -6,18 +8,20 @@
     .section .text.be_cart, "ax", @progbits
     .align 4
 
-    .equ OFF_REG_BE0,     0
-    .equ OFF_REG_BE1,     8
-    .equ OFF_REG_BE0_RE,  16
-    .equ OFF_REG_BE1_RE,  24
-    .equ OFF_ERR,         32
-    .equ OFF_CFG0,        36
-    .equ OFF_CFG_CLR,     40
-    .equ OFF_CFG_SET,     44
-    .equ OFF_STATUS_RE,   48
-
-    .equ SP_REG_BE0_RE,   8
-    .equ SP_REG_BE1_RE,   16
+    .equ OFF_LDL_BE0,     0
+    .equ OFF_LDL_BE1,     8
+    .equ OFF_LB_BE0,      16
+    .equ OFF_LB_BE1,      48
+    .equ OFF_LH_BE0,      80
+    .equ OFF_LH_BE1,      96
+    .equ OFF_LW_BE0,      112
+    .equ OFF_LW_BE1,      120
+    .equ OFF_LD_BE0,      128
+    .equ OFF_LD_BE1,      136
+    .equ OFF_ERR,         144
+    .equ OFF_CFG0,        148
+    .equ OFF_CFG_CLR,     152
+    .equ OFF_CFG_SET,     156
 
     .globl be_ldl_ldr_test
     .globl be_ldl_ldr_test_end
@@ -25,128 +29,212 @@
 be_ldl_ldr_test:
     /*
      * O32: $a0=buf, $a1=out.
-     * Four LDL/LDR tests in order: BE0RE0, BE0RE1, BE1RE0, BE1RE1.
-     * Results deferred until Config.BE=1 again.
-     * $s0=buf $s1=out $s2=saved Status $s3=cfg0
-     * $s4=reg_be0 $s5=reg_be1 $s6=cfg_clr $s7=cfg_set
+     * No memory stores while Config.BE=0; *out written only after BE=1.
      */
-    addiu   $sp, $sp, -64
-    sw      $ra, 60($sp)
-    sw      $s0, 56($sp)
-    sw      $s1, 52($sp)
-    sw      $s2, 48($sp)
-    sw      $s3, 44($sp)
-    sw      $s4, 40($sp)
-    sw      $s5, 36($sp)
-    sw      $s6, 32($sp)
-    sw      $s7, 28($sp)
+    addiu   $sp, $sp, -32
+    sw      $ra, 28($sp)
+    sw      $s0, 24($sp)
+    sw      $s1, 20($sp)
+    sw      $s2, 16($sp)
+    sw      $s3, 12($sp)
 
     move    $s0, $4
     move    $s1, $5
 
     mfc0    $s2, $12
     mfc0    $s3, $16
-
-    sw      $s3, OFF_CFG0($s1)
-
-    /* Disable interrupts (Status.IE) */
     andi    $t0, $s2, 0xfffe
     mtc0    $t0, $12
     ehb
 
-    /* --- BE=0, RE=0 --- */
-    mfc0    $t0, $16
-    lui     $at, 0xffff
-    ori     $at, $at, 0x7fff
-    and     $t0, $t0, $at
-    mtc0    $t0, $16
-    ehb
-    nop
-    nop
-    mfc0    $s6, $16
-
-    move    $t0, $zero
-    ldl     $t0, 7($s0)
-    ldr     $t0, 0($s0)
-    move    $s4, $t0
-
-    /* --- BE=0, RE=1 --- */
-    mfc0    $t0, $12
-    lui     $at, 0x0200
-    or      $t0, $t0, $at
-    mtc0    $t0, $12
-    ehb
-    mfc0    $t2, $12
-    sw      $t2, OFF_STATUS_RE($s1)
-
-    move    $t0, $zero
-    ldl     $t0, 7($s0)
-    ldr     $t0, 0($s0)
-    sd      $t0, SP_REG_BE0_RE($sp)
-
-    /* --- BE=1, RE=0 --- */
-    mfc0    $t0, $12
-    lui     $at, 0xfdff
-    ori     $at, $at, 0xffff
-    and     $t0, $t0, $at
-    mtc0    $t0, $12
-    ehb
-
-    mfc0    $t0, $16
-    ori     $at, $zero, 0x8000
-    or      $t0, $t0, $at
-    mtc0    $t0, $16
-    ehb
-    nop
-    nop
-    mfc0    $s7, $16
-
-    move    $t0, $zero
-    ldl     $t0, 7($s0)
-    ldr     $t0, 0($s0)
-    move    $s5, $t0
-
-    /* --- BE=1, RE=1 --- */
-    mfc0    $t0, $12
-    lui     $at, 0x0200
-    or      $t0, $t0, $at
-    mtc0    $t0, $12
-    ehb
-
-    move    $t0, $zero
-    ldl     $t0, 7($s0)
-    ldr     $t0, 0($s0)
-    sd      $t0, SP_REG_BE1_RE($sp)
-
-    /* Config.BE=1: publish all LDL/LDR results */
-    sd      $s4, OFF_REG_BE0($s1)
-    sd      $s5, OFF_REG_BE1($s1)
-    ld      $t0, SP_REG_BE0_RE($sp)
-    sd      $t0, OFF_REG_BE0_RE($s1)
-    ld      $t0, SP_REG_BE1_RE($sp)
-    sd      $t0, OFF_REG_BE1_RE($s1)
     sw      $zero, OFF_ERR($s1)
-    sw      $s6, OFF_CFG_CLR($s1)
-    sw      $s7, OFF_CFG_SET($s1)
+    sw      $s3, OFF_CFG0($s1)
 
-.Lrestore:
+    bal     be_clear
+    nop
+    mfc0    $t6, $16
+
+    bal     be_set
+    nop
+    mfc0    $t7, $16
+    sw      $t6, OFF_CFG_CLR($s1)
+    sw      $t7, OFF_CFG_SET($s1)
+
+    bal     test_ldl_ldr
+    nop
+    bal     test_lw
+    nop
+    bal     test_lh
+    nop
+    bal     test_lb
+    nop
+    bal     test_ld
+    nop
+
     mtc0    $s3, $16
     ehb
     mtc0    $s2, $12
     ehb
 
-    lw      $ra, 60($sp)
-    lw      $s0, 56($sp)
-    lw      $s1, 52($sp)
-    lw      $s2, 48($sp)
-    lw      $s3, 44($sp)
-    lw      $s4, 40($sp)
-    lw      $s5, 36($sp)
-    lw      $s6, 32($sp)
-    lw      $s7, 28($sp)
-    addiu   $sp, $sp, 64
+    lw      $ra, 28($sp)
+    lw      $s0, 24($sp)
+    lw      $s1, 20($sp)
+    lw      $s2, 16($sp)
+    lw      $s3, 12($sp)
+    addiu   $sp, $sp, 32
     jr      $ra
     nop
     .end be_ldl_ldr_test
+
+    .ent be_clear
+be_clear:
+    mfc0    $k0, $16
+    lui     $k1, 0xffff
+    ori     $k1, $k1, 0x7fff
+    and     $k0, $k0, $k1
+    mtc0    $k0, $16
+    ehb
+    nop
+    nop
+    jr      $ra
+    nop
+    .end be_clear
+
+    .ent be_set
+be_set:
+    mfc0    $k0, $16
+    ori     $k1, $zero, 0x8000
+    or      $k0, $k0, $k1
+    mtc0    $k0, $16
+    ehb
+    nop
+    nop
+    jr      $ra
+    nop
+    .end be_set
+
+    .ent test_ldl_ldr
+test_ldl_ldr:
+    move    $t9, $ra
+    bal     be_clear
+    nop
+    move    $t0, $zero
+    ldl     $t0, 7($s0)
+    ldr     $t0, 0($s0)
+    bal     be_set
+    nop
+    sd      $t0, OFF_LDL_BE0($s1)
+    move    $t0, $zero
+    ldl     $t0, 7($s0)
+    ldr     $t0, 0($s0)
+    sd      $t0, OFF_LDL_BE1($s1)
+    jr      $t9
+    nop
+    .end test_ldl_ldr
+
+    .ent test_lw
+test_lw:
+    move    $t9, $ra
+    bal     be_clear
+    nop
+    lw      $t0, 0($s0)
+    lw      $t1, 4($s0)
+    bal     be_set
+    nop
+    sw      $t0, OFF_LW_BE0($s1)
+    sw      $t1, OFF_LW_BE0+4($s1)
+    lw      $t0, 0($s0)
+    lw      $t1, 4($s0)
+    sw      $t0, OFF_LW_BE1($s1)
+    sw      $t1, OFF_LW_BE1+4($s1)
+    jr      $t9
+    nop
+    .end test_lw
+
+    .ent test_lh
+test_lh:
+    move    $t9, $ra
+    bal     be_clear
+    nop
+    lh      $t0, 0($s0)
+    lh      $t1, 2($s0)
+    lh      $t2, 4($s0)
+    lh      $t3, 6($s0)
+    bal     be_set
+    nop
+    sw      $t0, OFF_LH_BE0($s1)
+    sw      $t1, OFF_LH_BE0+4($s1)
+    sw      $t2, OFF_LH_BE0+8($s1)
+    sw      $t3, OFF_LH_BE0+12($s1)
+    lh      $t0, 0($s0)
+    lh      $t1, 2($s0)
+    lh      $t2, 4($s0)
+    lh      $t3, 6($s0)
+    sw      $t0, OFF_LH_BE1($s1)
+    sw      $t1, OFF_LH_BE1+4($s1)
+    sw      $t2, OFF_LH_BE1+8($s1)
+    sw      $t3, OFF_LH_BE1+12($s1)
+    jr      $t9
+    nop
+    .end test_lh
+
+    .ent test_lb
+test_lb:
+    move    $t9, $ra
+    bal     be_clear
+    nop
+    lb      $t0, 0($s0)
+    lb      $t1, 1($s0)
+    lb      $t2, 2($s0)
+    lb      $t3, 3($s0)
+    lb      $t4, 4($s0)
+    lb      $t5, 5($s0)
+    lb      $t6, 6($s0)
+    lb      $t7, 7($s0)
+    bal     be_set
+    nop
+    sw      $t0, OFF_LB_BE0($s1)
+    sw      $t1, OFF_LB_BE0+4($s1)
+    sw      $t2, OFF_LB_BE0+8($s1)
+    sw      $t3, OFF_LB_BE0+12($s1)
+    sw      $t4, OFF_LB_BE0+16($s1)
+    sw      $t5, OFF_LB_BE0+20($s1)
+    sw      $t6, OFF_LB_BE0+24($s1)
+    sw      $t7, OFF_LB_BE0+28($s1)
+    lb      $t0, 0($s0)
+    lb      $t1, 1($s0)
+    lb      $t2, 2($s0)
+    lb      $t3, 3($s0)
+    lb      $t4, 4($s0)
+    lb      $t5, 5($s0)
+    lb      $t6, 6($s0)
+    lb      $t7, 7($s0)
+    sw      $t0, OFF_LB_BE1($s1)
+    sw      $t1, OFF_LB_BE1+4($s1)
+    sw      $t2, OFF_LB_BE1+8($s1)
+    sw      $t3, OFF_LB_BE1+12($s1)
+    sw      $t4, OFF_LB_BE1+16($s1)
+    sw      $t5, OFF_LB_BE1+20($s1)
+    sw      $t6, OFF_LB_BE1+24($s1)
+    sw      $t7, OFF_LB_BE1+28($s1)
+    jr      $t9
+    nop
+    .end test_lb
+
+    .ent test_ld
+test_ld:
+    move    $t9, $ra
+    bal     be_clear
+    nop
+    ld      $t0, 0($s0)
+    move    $t8, $t0
+    bal     be_set
+    nop
+    sd      $t8, OFF_LD_BE0($s1)
+    ld      $t0, 0($s0)
+    sd      $t0, OFF_LD_BE1($s1)
+    jr      $t9
+    nop
+    .end test_ld
 
 be_ldl_ldr_test_end:
