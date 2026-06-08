@@ -29,7 +29,9 @@
 be_ldl_ldr_test:
     /*
      * O32: $a0=buf, $a1=out.
-     * No memory stores while Config.BE=0; *out written only after BE=1.
+     * Load tests: no stores while Config.BE=0; *out written only after BE=1.
+     * test_sb_write: cached SB store while BE=0.
+     * test_sb_write_uncached: uncached SB store while BE=0 (runs last).
      */
     addiu   $sp, $sp, -32
     sw      $ra, 28($sp)
@@ -70,7 +72,11 @@ be_ldl_ldr_test:
     nop
     bal     test_ld
     nop
-
+    bal     test_sb_write
+    nop
+    bal     test_sb_write_uncached
+    nop
+    
     mtc0    $s3, $16
     ehb
     mtc0    $s2, $12
@@ -236,5 +242,36 @@ test_ld:
     jr      $t9
     nop
     .end test_ld
+
+    .ent test_sb_write
+test_sb_write:
+    move    $t9, $ra
+    lui     $t1, 0x2000
+    subu    $t1, $s0, $t1
+    bal     be_clear
+    nop
+    ori     $t0, $zero, 0xC8
+    sb      $t0, 0xc($t1)
+    ori     $t0, $zero, 0xC9
+    sb      $t0, 0x8($t1)
+    bal     be_set
+    nop
+    jr      $t9
+    nop
+    .end test_sb_write
+
+    .ent test_sb_write_uncached
+test_sb_write_uncached:
+    move    $t9, $ra
+    addiu   $t1, $s0, -16           # uncached alias of prefix (test_buf base)
+    bal     be_clear
+    nop
+    ori     $t0, $zero, 0xC8
+    sb      $t0, 0xc($t1)           # store via uncached (KSEG1) alias
+    bal     be_set
+    nop
+    jr      $t9
+    nop
+    .end test_sb_write_uncached
 
 be_ldl_ldr_test_end:
