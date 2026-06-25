@@ -13,12 +13,26 @@ OBJS = $(BUILD_DIR)/main.o
 DEPS = $(BUILD_DIR)/main.d
 
 BE_CART_BIN = $(BUILD_DIR)/be_cart.bin
+BE_CART_OFFSETS = $(BUILD_DIR)/be_cart_offsets.h
+
+CFLAGS += -I$(BUILD_DIR)
 
 little_endian_test.z64: N64_ROM_TITLE = "Little Endian Test"
 
 $(BUILD_DIR)/little_endian_test.elf: $(OBJS)
 
 $(BUILD_DIR)/be_ldl_ldr.o: be_ldl_ldr.S
+
+$(BE_CART_OFFSETS): $(BUILD_DIR)/be_ldl_ldr.o
+	@echo "    [GEN] be_cart_offsets.h"
+	@off=$$($(N64_NM) $(BUILD_DIR)/be_ldl_ldr.o \
+		| awk '/[Tt] be_ldl_lb_test$$/ {print $$1; exit}'); \
+	{ echo '#ifndef BE_CART_OFFSETS_H'; \
+	  echo '#define BE_CART_OFFSETS_H'; \
+	  echo "#define BE_LDL_LB_TEST_OFF 0x$$off"; \
+	  echo '#endif'; } > $@
+
+$(BUILD_DIR)/main.o: $(BE_CART_OFFSETS)
 
 $(BE_CART_BIN): $(BUILD_DIR)/be_ldl_ldr.o
 	$(N64_OBJCOPY) -O binary -j .text.be_cart $< $@
